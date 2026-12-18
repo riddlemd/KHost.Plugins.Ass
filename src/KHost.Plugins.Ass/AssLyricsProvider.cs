@@ -1,6 +1,8 @@
 using KHost.Abstractions.Models;
 using KHost.Abstractions.Services;
 using KHost.Common.Lyrics;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KHost.Plugins.Ass;
 
@@ -19,14 +21,20 @@ public sealed class AssLyricsProvider : ITimedLyricsProvider
     /// <summary>The files claimed beside a song, in order of preference.</summary>
     private static readonly string[] Sidecars = [".ass", ".ssa"];
 
-    /// <param name="plugin">Unused. Taken so an older host, which always hands an extension its
-    /// plugin's context, can build this; a current host hands it only to a constructor that asks.</param>
-    public AssLyricsProvider(IPluginContext plugin)
+    private readonly ILogger<AssLyricsProvider> _logger;
+
+    /// <param name="plugin">Unused, and still required: the host builds every extension type with
+    /// the plugin's context as a given argument, and ActivatorUtilities refuses a constructor that
+    /// has nowhere to put one.</param>
+    /// <param name="logger">Where a file that cannot be read is reported.</param>
+    public AssLyricsProvider(IPluginContext plugin, ILogger<AssLyricsProvider> logger)
     {
+        _logger = logger;
     }
 
-    /// <summary>For tests: the context is never read.</summary>
+    /// <summary>For tests: the context is never read, and nothing is logged.</summary>
     internal AssLyricsProvider()
+        : this(null!, NullLogger<AssLyricsProvider>.Instance)
     {
     }
 
@@ -34,19 +42,26 @@ public sealed class AssLyricsProvider : ITimedLyricsProvider
     public bool CanProvide(string filePath) => LyricSidecar.Find(filePath, Sidecars) is not null;
 
     /// <inheritdoc />
+    /// <remarks>Never throws for a file it cannot use: one that cannot be read, or defeats the parser,
+    /// is a song with no words rather than a failed song, and is logged as a warning. Only a
+    /// cancellation is passed on.</remarks>
     public async Task<TimedLyrics?> GetTimedLyricsAsync(string filePath, CancellationToken cancellationToken = default)
     {
-        if (LyricSidecar.Find(filePath, Sidecars) is not { } ass) return null;
-
-        if (await LyricSidecar.ReadAsync(ass, LargestFile, cancellationToken).ConfigureAwait(false) is not { } bytes) return null;
-
         try
         {
+            if (LyricSidecar.Find(filePath, Sidecars) is not { } ass) return null;
+
+            if (await LyricSidecar.ReadAsync(ass, LargestFile, cancellationToken).ConfigureAwait(false) is not { } bytes) return null;
+
             return AssLayout.Lay(AssParser.Parse(LyricText.Decode(bytes)));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        catch (OperationCanceledException)
         {
-            // A file that defeats the parser is a song with no words, not a failed song.
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the subtitles beside '{FilePath}'", filePath);
             return null;
         }
     }

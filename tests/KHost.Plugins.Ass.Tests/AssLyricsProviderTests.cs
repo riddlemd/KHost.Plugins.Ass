@@ -1,4 +1,6 @@
 using System.Text;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KHost.Plugins.Ass.Tests;
 
@@ -222,7 +224,38 @@ public sealed class AssLyricsProviderTests : IDisposable
 
     [Fact]
     public void TheHostsConstructor_TakesAContextItNeverReads()
-        => Assert.NotNull(new AssLyricsProvider(null!));
+        => Assert.NotNull(new AssLyricsProvider(null!, NullLogger<AssLyricsProvider>.Instance));
+
+    // A file another program holds open is a song with no words this time, not a failed song.
+    [Fact]
+    public async Task AFileThatCannotBeRead_GivesNull_AndIsLoggedAsAWarning()
+    {
+        var song = Touch("Song.mp4");
+        var ass = Touch("Song.ass", Script + Line);
+        var logger = new ListLogger<AssLyricsProvider>();
+        var provider = new AssLyricsProvider(null!, logger);
+
+        using (new FileStream(ass, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Null(await provider.GetTimedLyricsAsync(song));
+        }
+
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains(song, entry.Message);
+        Assert.NotNull(entry.Exception);
+    }
+
+    [Fact]
+    public async Task AReadableFile_LogsNothing()
+    {
+        var song = Touch("Song.mp4");
+        Touch("Song.ass", Script + Line);
+        var logger = new ListLogger<AssLyricsProvider>();
+
+        Assert.NotNull(await new AssLyricsProvider(null!, logger).GetTimedLyricsAsync(song));
+        Assert.Empty(logger.Entries);
+    }
 
     // --- encodings ---
 

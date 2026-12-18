@@ -12,6 +12,10 @@
          out of this project's output: the host has them loaded already. -->
     <PackageReference Include="KHost.Abstractions" Version="1.6.0" />
     <PackageReference Include="KHost.Common" Version="1.6.0" />
+
+    <!-- The host has this loaded (the version KHost pins), and the contracts' targets keep
+         Microsoft.Extensions.* out of the output, so a shipped copy is never the one used. -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13" />
   </ItemGroup>
 
   <ItemGroup>
