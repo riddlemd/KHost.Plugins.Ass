@@ -1,0 +1,61 @@
+# KHost.Plugins.Ass
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+A lyrics-format plugin for [KHost](https://github.com/riddlemd/KHost). It shows the words from an `.ass` or `.ssa`
+subtitle file that sits beside a song (`song.mp4` + `song.ass`), lit syllable by syllable from the file's karaoke
+timing. It only reads files next to the song; it has no catalog and does no searching.
+
+## What it does
+
+- Claims a plain audio or video song with `.ass` (else `.ssa`) of the same name beside it.
+- Leaves MP3+G pairs, `.cdg`, `.zip` and other plugins' containers alone.
+- Follows the file's own timing: a line is up from its Dialogue start to its end, and syllables light by `\k`.
+- Puts each line where the file puts it (style alignment and margins, `\an`, `\pos`) in the script's PlayRes space.
+- Shows a count-in bar before a line that follows eight seconds or more of silence.
+
+## Install
+
+1. Download the release zip (or build it, below).
+2. Unzip it into its own folder under KHost's `plugins/` directory.
+3. Enable it on KHost's Plugins page and restart.
+
+## Supported
+
+| From the file | Used for |
+|---|---|
+| `\k`, `\K`, `\kf`, `\ko` (centiseconds, from the Dialogue start) | syllable timing |
+| A line with no `\k` | swept across its Start to End, words weighted by length |
+| `[Script Info]` `PlayResX/Y` | the coordinate space (one missing: 4:3 from the other; both: 384x288) |
+| Style `PrimaryColour` / `SecondaryColour` | sung / unsung colours (`\1c`, `\c`, `\2c` before the first letter override) |
+| Style `Fontsize`, `Alignment`, margins, and `\fs`, `\an`, `\a`, `\pos`, `\move` (start point) | placement and size |
+| Dialogue `Name` / `Actor` | the page's singer, for duets |
+| `\N` | a new line on the same page; `\n` is a space (a line break under `WrapStyle: 2`); `\h` a space |
+| `.ssa` | its decimal colours and legacy alignment numbers |
+
+Files are read as UTF-8 (with or without a BOM) or UTF-16 with a BOM, else as Latin-1. Files over 4 MB are skipped.
+
+## Ignored
+
+- `Comment:` lines, and `Dialogue:` lines whose Effect is `fx`, `template`, `code` or `mixin` (Aegisub karaoke
+  templater output, which would draw one copy of the lyric per syllable). Effect `karaoke` is kept.
+- Drawings (`\p`), and every other override: fonts, borders, blur, fades, clips, `\t(...)` animation, `\org`,
+  `\move` motion, scrolling and banner effects.
+- A size or colour set after the first letter of a line; `[Fonts]`, `[Graphics]` and unknown sections.
+- Exact duplicates of a line (same time, text, place and singer), such as layered shadow copies.
+
+Lines at the same time without a `\pos` are stacked so they do not overlap, as libass does it.
+
+## Build from source
+
+```
+dotnet test
+dotnet build src/KHost.Plugins.Ass -c Release
+```
+
+The plugin is `src/KHost.Plugins.Ass/bin/Release/net10.0/`: `manifest.json`, `KHost.Plugins.Ass.dll` and
+`KHost.Plugins.Ass.deps.json`.
+
+## License
+
+[MIT](LICENSE)

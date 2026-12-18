@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/riddlemd/KHost/main/src/KHost.Abstractions/Models/Plugins/manifest.schema.json",
+  "id": "59eff789-a3f6-4cb9-8b5d-4fa210c3f0fe",
+  "name": "ASS Karaoke Lyrics",
+  "version": "1.0.0",
+  "author": "Michael Riddle",
+  "repository": "https://github.com/riddlemd/KHost.Plugins.Ass",
+  "license": "MIT",
+  "support": "https://github.com/riddlemd/KHost.Plugins.Ass/issues",
+  "description": "Shows the words from an .ass or .ssa subtitle file beside a song (song.mp4 + song.ass), syllable by syllable from its karaoke timing.",
+  "icon": "card-text",
+  "entryAssembly": "KHost.Plugins.Ass.dll"
+}

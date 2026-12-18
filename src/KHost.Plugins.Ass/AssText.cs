@@ -1,0 +1,293 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using KHost.Abstractions.Models;
+
+namespace KHost.Plugins.Ass;
+
+/// <summary>What one Dialogue's text field says. Syllable times are seconds from the event's start.</summary>
+internal sealed record AssTextResult(
+    IReadOnlyList<IReadOnlyList<AssSyllable>> Lines,
+    int? Alignment,
+    double? PosX,
+    double? PosY,
+    double? FontSize,
+    LyricColor? Primary,
+    LyricColor? Secondary);
+
+/// <summary>Reads the text field of a Dialogue line: override blocks, karaoke tags and line breaks.</summary>
+/// <remarks>
+/// Only what a karaoke screen can use is read from an override block: <c>\k \K \kf \ko</c> (timing),
+/// <c>\pos \move</c> (position; a move uses where it starts), <c>\an \a</c> (alignment),
+/// <c>\fs</c> (size), <c>\c \1c \2c</c> (sung / unsung colour) and <c>\p</c> (drawing mode, whose
+/// "text" is vector commands and is dropped). Everything else, including whatever is inside
+/// <c>\t(...)</c>, <c>\clip(...)</c> and the like, is skipped, as is a block with no backslash (a
+/// comment). A size or colour counts only before the first visible character; a position or
+/// alignment counts wherever it first appears, as in libass.
+/// </remarks>
+internal static partial class AssText
+{
+    private const double MaxKaraokeCentiseconds = 360_000;
+
+    [GeneratedRegex(@"^(kf|ko|k|K)(-?\d+(?:\.\d+)?|-?\.\d+)$")]
+    private static partial Regex KaraokeTag();
+
+    [GeneratedRegex(@"^(\d+(?:\.\d+)?)$")]
+    private static partial Regex Number();
+
+    [GeneratedRegex(@"(?<=\S)(?=\s)")]
+    private static partial Regex WordBreak();
+
+    private sealed class Segment(double start, double duration)
+    {
+        public double Start { get; } = start;
+        public double Duration { get; } = duration;
+        public StringBuilder Text { get; } = new();
+    }
+
+    /// <param name="text">The text field, commas and all.</param>
+    /// <param name="eventSeconds">How long the line is up: what a line with no karaoke timing is swept over.</param>
+    /// <param name="newlineBreaks">Whether <c>\n</c> breaks the line (WrapStyle 2) or reads as a space.</param>
+    public static AssTextResult Parse(string text, double eventSeconds, bool newlineBreaks)
+    {
+        var segments = new List<Segment>();
+        var current = new Segment(0, 0);
+        segments.Add(current);
+
+        var anyKaraoke = false;
+        var drawing = false;
+        var textSeen = false;
+        var clock = 0.0;
+
+        int? alignment = null;
+        double? posX = null, posY = null, fontSize = null;
+        LyricColor? primary = null, secondary = null;
+
+        void Block(string block)
+        {
+            var at = 0;
+            while (at < block.Length)
+            {
+                var slash = block.IndexOf('\\', at);
+                if (slash < 0) return;
+
+                var end = slash + 1;
+                while (end < block.Length && block[end] != '\\' && block[end] != '(') end++;
+
+                var tag = block[(slash + 1)..end].Trim();
+                string? args = null;
+
+                if (end < block.Length && block[end] == '(')
+                {
+                    var depth = 0;
+                    var r = end;
+                    for (; r < block.Length; r++)
+                    {
+                        if (block[r] == '(') depth++;
+                        else if (block[r] == ')' && --depth == 0) break;
+                    }
+
+                    args = block[(end + 1)..Math.Min(r, block.Length)];
+                    at = r + 1;
+                }
+                else
+                {
+                    at = end;
+                }
+
+                if (KaraokeTag().Match(tag) is { Success: true } kara && args is null)
+                {
+                    anyKaraoke = true;
+                    var centis = double.Parse(kara.Groups[2].Value, CultureInfo.InvariantCulture);
+                    var duration = Math.Clamp(centis, 0, MaxKaraokeCentiseconds) / 100;
+
+                    current = new Segment(clock, duration);
+                    segments.Add(current);
+                    clock += duration;
+                    continue;
+                }
+
+                Override(tag, args);
+            }
+        }
+
+        void Override(string tag, string? args)
+        {
+            switch (tag)
+            {
+                case "pos" or "move" when args is not null:
+                    if (posX is null && Coordinates(args) is { } xy) (posX, posY) = xy;
+                    return;
+                case "t" or "clip" or "iclip" or "fad" or "fade" or "org":
+                    return;
+            }
+
+            if (args is not null) return;
+
+            if (tag.StartsWith("an", StringComparison.Ordinal) && tag.Length == 3 && char.IsAsciiDigit(tag[2]))
+            {
+                var n = tag[2] - '0';
+                if (n is >= 1 and <= 9) alignment ??= n;
+            }
+            else if (tag.StartsWith('a') && tag.Length is 2 or 3 && int.TryParse(tag.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var legacy)
+                     && AssParser.FromLegacyAlignment(legacy) is { } mapped)
+            {
+                alignment ??= mapped;
+            }
+            else if (tag.StartsWith("fs", StringComparison.Ordinal) && Number().Match(tag[2..]) is { Success: true } size)
+            {
+                if (!textSeen) fontSize = double.Parse(size.Value, CultureInfo.InvariantCulture);
+            }
+            else if (tag.StartsWith('p') && tag.Length > 1 && int.TryParse(tag.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var scale))
+            {
+                drawing = scale > 0;
+            }
+            else if (!textSeen && tag.Length > 1 && ColourTag(tag) is { } colour)
+            {
+                if (colour.Secondary) secondary = colour.Color;
+                else primary = colour.Color;
+            }
+        }
+
+        var i = 0;
+        while (i < text.Length)
+        {
+            var c = text[i];
+
+            if (c == '{' && text.IndexOf('}', i + 1) is var close and >= 0)
+            {
+                Block(text[(i + 1)..close]);
+                i = close + 1;
+                continue;
+            }
+
+            if (c == '\\' && i + 1 < text.Length && text[i + 1] is 'N' or 'n' or 'h')
+            {
+                if (!drawing)
+                {
+                    current.Text.Append(text[i + 1] switch
+                    {
+                        'N' => '\n',
+                        'n' => newlineBreaks ? '\n' : ' ',
+                        _ => ' ',
+                    });
+                }
+
+                i += 2;
+                continue;
+            }
+
+            if (!drawing)
+            {
+                var shown = c == '\t' ? ' ' : c;
+                if (!char.IsControl(shown))
+                {
+                    current.Text.Append(shown);
+                    if (!char.IsWhiteSpace(shown)) textSeen = true;
+                }
+            }
+
+            i++;
+        }
+
+        var timed = anyKaraoke ? segments : Spread(segments[0].Text.ToString(), eventSeconds);
+
+        return new AssTextResult(Lines(timed), alignment, posX, posY, fontSize, primary, secondary);
+    }
+
+    /// <summary>A line timed only as a whole: its words share the time in proportion to their length.</summary>
+    private static List<Segment> Spread(string text, double seconds)
+    {
+        var pieces = WordBreak().Split(text).Where(p => p.Length > 0).ToList();
+        var weights = pieces.Select(p => (double)Math.Max(1, p.Trim().Length)).ToList();
+        var total = weights.Sum();
+
+        var segments = new List<Segment>();
+        var at = 0.0;
+        for (var i = 0; i < pieces.Count; i++)
+        {
+            var span = seconds * weights[i] / total;
+            var segment = new Segment(at, span);
+            segment.Text.Append(pieces[i]);
+            segments.Add(segment);
+            at += span;
+        }
+
+        return segments;
+    }
+
+    /// <summary>Splits timed segments into lines at their breaks and tidies each line's spacing.</summary>
+    private static List<IReadOnlyList<AssSyllable>> Lines(List<Segment> segments)
+    {
+        var lines = new List<List<AssSyllable>> { new() };
+
+        foreach (var segment in segments)
+        {
+            var parts = segment.Text.ToString().Split('\n');
+            var length = parts.Sum(p => p.Length);
+
+            var at = segment.Start;
+            for (var p = 0; p < parts.Length; p++)
+            {
+                if (p > 0) lines.Add([]);
+                if (parts[p].Length == 0) continue;
+
+                // A piece cut by a break shares the segment's time by its length.
+                var span = segment.Duration * parts[p].Length / length;
+                lines[^1].Add(new AssSyllable(at, at + span, parts[p]));
+                at += span;
+            }
+        }
+
+        return [.. lines.Select(Tidy).Where(l => l.Count > 0)];
+    }
+
+    /// <summary>A piece of nothing but space joins the front of the next piece (it is not sung on its
+    /// own), and the line's ends lose their space.</summary>
+    private static List<AssSyllable> Tidy(List<AssSyllable> line)
+    {
+        var tidy = new List<AssSyllable>(line.Count);
+        var carried = "";
+
+        foreach (var syllable in line)
+        {
+            if (string.IsNullOrWhiteSpace(syllable.Text))
+            {
+                carried += syllable.Text;
+                continue;
+            }
+
+            tidy.Add(syllable with { Text = carried + syllable.Text });
+            carried = "";
+        }
+
+        if (tidy.Count > 0)
+        {
+            tidy[0] = tidy[0] with { Text = tidy[0].Text.TrimStart() };
+            tidy[^1] = tidy[^1] with { Text = tidy[^1].Text.TrimEnd() };
+        }
+
+        return tidy;
+    }
+
+    private static (double X, double Y)? Coordinates(string args)
+    {
+        var parts = args.Split(',');
+        if (parts.Length < 2) return null;
+
+        return double.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var x)
+            && double.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var y)
+            && double.IsFinite(x) && double.IsFinite(y)
+            ? (x, y)
+            : null;
+    }
+
+    private static (LyricColor Color, bool Secondary)? ColourTag(string tag)
+    {
+        var secondary = tag.StartsWith("2c&", StringComparison.Ordinal);
+        if (!secondary && !tag.StartsWith("1c&", StringComparison.Ordinal) && !tag.StartsWith("c&", StringComparison.Ordinal))
+            return null;
+
+        return AssParser.ParseColor(tag[(tag.IndexOf('&')..)]) is { } color ? (color, secondary) : null;
+    }
+}
