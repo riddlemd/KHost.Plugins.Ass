@@ -150,13 +150,46 @@ public sealed class AssLyricsProviderTests : IDisposable
         Assert.Null(await _provider.GetTimedLyricsAsync(song));
     }
 
+    // A Comment line with no Effect is a line its author switched off.
     [Fact]
-    public async Task AnAssWithNoLines_GivesNull()
+    public async Task AnAssWithOnlyCommentedOutLines_GivesNull()
     {
         var song = Touch("Song.mp4");
         Touch("Song.ass", Script + "Comment: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,{\\k100}Hello\n");
 
         Assert.Null(await _provider.GetTimedLyricsAsync(song));
+    }
+
+    // --- real-world shapes (Fixtures/README.md) ---
+
+    private string Fixture(string name)
+    {
+        var song = Touch("Song.mp4");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", name), Path.Combine(_dir, "Song.ass"));
+        return song;
+    }
+
+    private static List<string> AllWords(Abstractions.Models.TimedLyrics lyrics)
+        => [.. lyrics.Pages.SelectMany(p => p.Lines).Select(l => string.Concat(l.Syllables.Select(s => s.Text)))];
+
+    // Karaoke Mugen ships Aegisub templater output: every Dialogue is a generated fx line, and the
+    // words are the karaoke Comment lines the templater commented out.
+    [Fact]
+    public async Task TemplaterOutput_ShowsTheKaraokeCommentLines_WithTheirOwnTimesAndStyles()
+    {
+        var lyrics = await _provider.GetTimedLyricsAsync(Fixture("templater-output.ass"));
+
+        Assert.NotNull(lyrics);
+        Assert.Equal(["La la la", "Oooh"], AllWords(lyrics));
+
+        var first = lyrics.Pages[0];
+        Assert.Equal(6.0, first.ShowFromSeconds, 6);
+        Assert.Equal(8.5, first.ShowUntilSeconds, 6);
+        Assert.Equal("Ann", first.Voice);
+        Assert.Equal(new Abstractions.Models.LyricColor(0xFF, 0x8A, 0x00), first.Active);
+        Assert.Equal([6.0, 6.5, 7.0], first.Lines[0].Syllables.Select(s => Math.Round(s.StartSeconds, 6)));
+
+        Assert.Equal(new Abstractions.Models.LyricColor(0xFF, 0x57, 0x57), lyrics.Pages[1].Active);
     }
 
     [Fact]

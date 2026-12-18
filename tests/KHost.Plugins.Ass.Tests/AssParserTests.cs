@@ -257,9 +257,47 @@ public sealed class AssParserTests
     // --- which lines count ---
 
     [Fact]
-    public void CommentLines_AreIgnored()
+    public void KaraokeCommentLines_AreIgnored_WhenThereAreDialogueLyrics()
     {
-        Assert.Empty(Parse("Comment: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,karaoke,{\\k50}Hi").Events);
+        var doc = Parse(
+            "Comment: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,karaoke,{\\k50}Source",
+            "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\k50}Shown");
+
+        Assert.Equal("Shown", Text(Assert.Single(doc.Events)));
+    }
+
+    // Aegisub's templater comments out each line it applies templates to and marks it "karaoke";
+    // what it generates is all Effect "fx". With nothing else to show, the source lines are the words.
+    [Fact]
+    public void KaraokeCommentLines_AreTheWords_WhenEveryDialogueIsTemplaterOutput()
+    {
+        var doc = Parse(
+            "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template pre-line all keeptags,{\\fad(300,200)}",
+            "Comment: 0,0:00:02.00,0:00:05.00,Top,Ann,0,0,0,karaoke,{\\k50}Sour{\\k50}ce",
+            "Comment: 0,0:00:06.00,0:00:08.00,Default,,0,0,0,Karaoke,{\\k50}Two",
+            "Dialogue: 0,0:00:01.10,0:00:05.20,Top,Ann,0,0,0,fx,{\\k90\\fad(300,200)}{\\k50}Sour{\\k50}ce");
+
+        Assert.Equal(2, doc.Events.Count);
+        var e = doc.Events[0];
+        Assert.Equal("Source", Text(e));
+        Assert.Equal(2.0, e.StartSeconds);
+        Assert.Equal(5.0, e.EndSeconds);
+        Assert.Equal(8, e.Alignment);          // the Top style's
+        Assert.Equal("Ann", e.Voice);
+        Assert.Equal([2.0, 2.5], e.Lines[0].Select(s => s.StartSeconds));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("template pre-line all keeptags")]
+    [InlineData("template syl")]
+    [InlineData("code once")]
+    [InlineData("code line")]
+    [InlineData("mixin syl")]
+    [InlineData("fx")]
+    public void OtherCommentLines_AreNeverWords(string effect)
+    {
+        Assert.Empty(Parse($"Comment: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,{effect},{{\\k50}}Hi").Events);
     }
 
     [Theory]

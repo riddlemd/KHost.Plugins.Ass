@@ -41,6 +41,9 @@ Files are read as UTF-8 (with or without a BOM) or UTF-16 with a BOM, else as La
 
 - `Comment:` lines, and `Dialogue:` lines whose Effect is `fx`, `template`, `code` or `mixin` (Aegisub karaoke
   templater output, which would draw one copy of the lyric per syllable). Effect `karaoke` is kept.
+- Except in templater output (Karaoke Mugen / kara.moe files): when no `Dialogue:` line is left with words, the
+  `Comment:` lines with Effect `karaoke` are the words, each with its own times, style and singer. Those are the
+  source lines Aegisub's templater commented out. A `Comment:` line with any other Effect is never shown.
 - Drawings (`\p`), and every other override: fonts, borders, blur, fades, clips, `\t(...)` animation, `\org`,
   `\move` motion, scrolling and banner effects.
 - A size or colour set after the first letter of a line; `[Fonts]`, `[Graphics]` and unknown sections.
