@@ -15,12 +15,19 @@ namespace KHost.Plugins.Ass;
 /// <item><c>[V4+ Styles]</c> / <c>[V4 Styles]</c>: columns are read from the <c>Format:</c> line.
 /// <c>PrimaryColour</c> is the sung colour and <c>SecondaryColour</c> the unsung one, as in karaoke.
 /// SSA's own alignment numbers (1-3 bottom, 5-7 top, 9-11 middle) are converted to the numpad ones.</item>
-/// <item><c>[Events]</c>: only <c>Dialogue:</c> lines; <c>Comment:</c> lines are dropped, and so are
-/// lines whose Effect marks them as Aegisub karaoke-templater machinery (<c>fx</c>, <c>template</c>,
-/// <c>code</c>, <c>mixin</c>): the templater writes one such line per syllable per effect over a
-/// commented source line, and drawing those would be hundreds of overlapping copies of one lyric.
-/// The plain <c>karaoke</c> effect is kept. Lines that are nothing but drawings, or empty, are dropped, and
-/// so is an exact duplicate (same time, text, place and singer), as layered shadow copies are.</item>
+/// <item><c>[Events]</c>: the <c>Dialogue:</c> lines, less those whose Effect marks them as Aegisub
+/// karaoke-templater machinery (<c>fx</c>, <c>template</c>, <c>code</c>, <c>mixin</c>): the templater
+/// writes one such line per syllable per effect over a commented source line, and drawing those would
+/// be hundreds of overlapping copies of one lyric. So is a Karaoke Mugen <c>legend</c> line, which
+/// names each style's singer rather than being sung. The plain <c>karaoke</c> effect is kept.
+/// <c>Comment:</c> lines are not shown, with one exception: when no Dialogue line is left with words,
+/// the file is templater output (Karaoke Mugen ships these), and its words are the Comment lines with
+/// Effect <c>karaoke</c>, the source lines the templater commented out and marked so. A Comment line
+/// with any other Effect (a template, code, or none: a line its author switched off) is never words.
+/// Lines that are nothing but drawings, or empty, are dropped, and so is an exact duplicate (same
+/// time, text, place and singer), as layered shadow copies are.</item>
+/// <item>In a file written for Aegisub's karaoke templater, furigana (<c>base|reading</c>) shows only
+/// its base, and a <c>#</c> syllable lengthens the one before it (see <see cref="AssText"/>).</item>
 /// <item><c>[Fonts]</c>, <c>[Graphics]</c> and unknown sections are ignored.</item>
 /// </list>
 /// </remarks>
@@ -53,6 +60,14 @@ internal static partial class AssParser
 
     private static readonly string[] TemplaterEffects = ["fx", "template", "code", "mixin"];
 
+    /// <summary>Effects that mark a Dialogue line as something other than words to sing: Karaoke
+    /// Mugen's <c>legend</c>, which names each style's singer at the start of a song
+    /// (<c>Main | Backing</c>).</summary>
+    private static readonly string[] NotLyricEffects = ["legend"];
+
+    /// <summary>The Effect Aegisub's templater gives the source line it commented out.</summary>
+    private const string KaraokeSourceEffect = "karaoke";
+
     private static readonly AssStyle DefaultStyle = new("Default", 20, null, null, 2, 10, 10, 10);
 
     [GeneratedRegex(@"^(\d{1,4}):(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?$")]
@@ -71,6 +86,7 @@ internal static partial class AssParser
         string[]? eventFormat = null;
         var styles = new Dictionary<string, AssStyle>(StringComparer.OrdinalIgnoreCase);
         var dialogues = new List<string>();
+        var comments = new List<string>();
 
         foreach (var raw in text.Split('\n'))
         {
@@ -111,6 +127,7 @@ internal static partial class AssParser
                 case "events":
                     if (key == "format") eventFormat = Columns(value);
                     else if (key == "dialogue") dialogues.Add(value);
+                    else if (key == "comment") comments.Add(value);
                     break;
             }
         }
@@ -118,15 +135,31 @@ internal static partial class AssParser
         var (width, height) = PlayRes(resX, resY);
         var format = eventFormat ?? EventFormatDefault;
 
+        var newlineBreaks = wrapStyle == 2;
+        var templated = IsWrittenForTheTemplater(dialogues, comments, format);
+        var events = Events(dialogues, format, styles, newlineBreaks, templated, IsLyricEffect);
+
+        // Templater output: every Dialogue is a generated effect line, and the words are the source
+        // lines the templater commented out.
+        if (events.Count == 0)
+            events = Events(comments, format, styles, newlineBreaks, templated, effect => FirstWord(effect) == KaraokeSourceEffect);
+
+        return new AssDocument(width, height, events);
+    }
+
+    /// <summary>The lines of <paramref name="values"/> whose Effect <paramref name="shown"/> accepts and
+    /// that have words, in file order, each exact duplicate once.</summary>
+    private static List<AssEvent> Events(List<string> values, string[] format, Dictionary<string, AssStyle> styles, bool newlineBreaks, bool furigana, Func<string?, bool> shown)
+    {
         var events = new List<AssEvent>();
         var seen = new HashSet<string>();
 
-        foreach (var dialogue in dialogues)
+        foreach (var value in values)
         {
             AssEvent? parsed;
             try
             {
-                parsed = ParseEvent(dialogue, format, styles, wrapStyle == 2);
+                parsed = ParseEvent(value, format, styles, newlineBreaks, furigana, shown);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -141,7 +174,19 @@ internal static partial class AssParser
             if (seen.Add(key)) events.Add(parsed);
         }
 
-        return new AssDocument(width, height, events);
+        return events;
+    }
+
+    /// <summary>Whether the file is written for Aegisub's karaoke templater: it holds templates or
+    /// templater code, the karaoke lines the templater commented out, or the lines it generated.
+    /// Only there is <c>base|reading</c> furigana rather than text: the templater draws the reading;
+    /// a plain renderer, libass included, draws the pipe.</summary>
+    private static bool IsWrittenForTheTemplater(List<string> dialogues, List<string> comments, string[] format)
+    {
+        string EffectOf(string value) => FirstWord(Field(value.Split(',', format.Length), format, "effect"));
+
+        return comments.Any(c => EffectOf(c) is "template" or "code" or "mixin" or KaraokeSourceEffect)
+            || dialogues.Any(d => EffectOf(d) == "fx");
     }
 
     /// <summary>The coordinate space: both sizes when given, one derived from the other at 4:3, or the
@@ -215,7 +260,7 @@ internal static partial class AssParser
         _ => null,
     };
 
-    private static AssEvent? ParseEvent(string value, string[] format, Dictionary<string, AssStyle> styles, bool newlineBreaks)
+    private static AssEvent? ParseEvent(string value, string[] format, Dictionary<string, AssStyle> styles, bool newlineBreaks, bool furigana, Func<string?, bool> shown)
     {
         var textAt = IndexOf(format, "text");
         var startAt = IndexOf(format, "start");
@@ -226,7 +271,7 @@ internal static partial class AssParser
         var parts = value.Split(',', format.Length);
         if (parts.Length <= Math.Max(textAt, Math.Max(startAt, endAt))) return null;
 
-        if (IsTemplaterEffect(Field(parts, format, "effect"))) return null;
+        if (!shown(Field(parts, format, "effect"))) return null;
 
         if (!TryTime(parts[startAt], out var start) || !TryTime(parts[endAt], out var end)) return null;
         if (end <= start) end = start + MinimumEventSeconds;
@@ -234,7 +279,7 @@ internal static partial class AssParser
         var styleName = NormalizeStyleName(Field(parts, format, "style"));
         var style = styles.GetValueOrDefault(styleName) ?? styles.GetValueOrDefault("Default") ?? DefaultStyle;
 
-        var result = AssText.Parse(parts[textAt], end - start, newlineBreaks);
+        var result = AssText.Parse(parts[textAt], end - start, newlineBreaks, furigana);
         if (result.Lines.Count == 0) return null;
 
         var lines = result.Lines
@@ -264,13 +309,17 @@ internal static partial class AssParser
             lines);
     }
 
-    private static bool IsTemplaterEffect(string? effect)
-    {
-        if (string.IsNullOrWhiteSpace(effect)) return false;
+    /// <summary>Whether a Dialogue line with this Effect is words to sing: not templater machinery,
+    /// nor a legend.</summary>
+    private static bool IsLyricEffect(string? effect)
+        => FirstWord(effect) is var first && !TemplaterEffects.Contains(first) && !NotLyricEffects.Contains(first);
 
-        var first = effect.Split([' ', ';'], 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
-        return TemplaterEffects.Contains(first.ToLowerInvariant());
-    }
+    /// <summary>An Effect's first word in lower case (<c>template</c> of <c>template pre-line all</c>),
+    /// or empty for none.</summary>
+    private static string FirstWord(string? effect)
+        => string.IsNullOrWhiteSpace(effect)
+            ? ""
+            : (effect.Split([' ', ';'], 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "").ToLowerInvariant();
 
     /// <summary>A <c>h:mm:ss.cc</c> time. The hundredths may be missing or have up to three digits.</summary>
     internal static bool TryTime(string text, out double seconds)

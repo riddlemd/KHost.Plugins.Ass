@@ -238,6 +238,48 @@ public sealed class AssParserTests
         Assert.Equal("Well, well, well", Text(Only("Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,Well, well, well")));
     }
 
+    private const string Template = "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\an5}";
+
+    [Fact]
+    public void Furigana_InATemplatedFile_KeepsTheWordAndDropsTheReading()
+    {
+        var doc = Parse(Template, "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\k20}星|ほし {\\k30}の{\\k40}空｜!そら");
+
+        Assert.Equal(["星 ", "の", "空"], Assert.Single(doc.Events).Lines[0].Select(s => s.Text));
+    }
+
+    [Theory]
+    [InlineData("#")]
+    [InlineData("＃")]
+    [InlineData("#|し")]
+    [InlineData("#tag")]
+    public void AHashSyllable_InATemplatedFile_LengthensTheOneBefore(string hash)
+    {
+        var doc = Parse(Template, $"Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{{\\k20}}明日{{\\k30}}{hash}{{\\k40}}ま");
+
+        var line = Assert.Single(doc.Events).Lines[0];
+        Assert.Equal(["明日", "ま"], line.Select(s => s.Text));
+        Assert.Equal(0.5, line[0].EndSeconds, 6);
+        Assert.Equal(0.5, line[1].StartSeconds, 6);
+    }
+
+    [Fact]
+    public void FuriganaBesideABreak_KeepsTheNextLine()
+    {
+        var doc = Parse(Template, "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\k20}星|ほし\\Nnext");
+
+        Assert.Equal(["星", "next"], Assert.Single(doc.Events).Lines.Select(l => string.Concat(l.Select(s => s.Text))));
+    }
+
+    // Without the templater no renderer reads the syntax: libass draws the pipe, and so does KHost.
+    [Fact]
+    public void PipesAndHashes_InAFileWithNoTemplates_AreText()
+    {
+        var e = Only("Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\k20}Rock | {\\k20}#1");
+
+        Assert.Equal("Rock | #1", Text(e));
+    }
+
     [Fact]
     public void ADrawing_IsNotText()
     {
@@ -257,9 +299,47 @@ public sealed class AssParserTests
     // --- which lines count ---
 
     [Fact]
-    public void CommentLines_AreIgnored()
+    public void KaraokeCommentLines_AreIgnored_WhenThereAreDialogueLyrics()
     {
-        Assert.Empty(Parse("Comment: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,karaoke,{\\k50}Hi").Events);
+        var doc = Parse(
+            "Comment: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,karaoke,{\\k50}Source",
+            "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\k50}Shown");
+
+        Assert.Equal("Shown", Text(Assert.Single(doc.Events)));
+    }
+
+    // Aegisub's templater comments out each line it applies templates to and marks it "karaoke";
+    // what it generates is all Effect "fx". With nothing else to show, the source lines are the words.
+    [Fact]
+    public void KaraokeCommentLines_AreTheWords_WhenEveryDialogueIsTemplaterOutput()
+    {
+        var doc = Parse(
+            "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template pre-line all keeptags,{\\fad(300,200)}",
+            "Comment: 0,0:00:02.00,0:00:05.00,Top,Ann,0,0,0,karaoke,{\\k50}Sour{\\k50}ce",
+            "Comment: 0,0:00:06.00,0:00:08.00,Default,,0,0,0,Karaoke,{\\k50}Two",
+            "Dialogue: 0,0:00:01.10,0:00:05.20,Top,Ann,0,0,0,fx,{\\k90\\fad(300,200)}{\\k50}Sour{\\k50}ce");
+
+        Assert.Equal(2, doc.Events.Count);
+        var e = doc.Events[0];
+        Assert.Equal("Source", Text(e));
+        Assert.Equal(2.0, e.StartSeconds);
+        Assert.Equal(5.0, e.EndSeconds);
+        Assert.Equal(8, e.Alignment);          // the Top style's
+        Assert.Equal("Ann", e.Voice);
+        Assert.Equal([2.0, 2.5], e.Lines[0].Select(s => s.StartSeconds));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("template pre-line all keeptags")]
+    [InlineData("template syl")]
+    [InlineData("code once")]
+    [InlineData("code line")]
+    [InlineData("mixin syl")]
+    [InlineData("fx")]
+    public void OtherCommentLines_AreNeverWords(string effect)
+    {
+        Assert.Empty(Parse($"Comment: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,{effect},{{\\k50}}Hi").Events);
     }
 
     [Theory]
@@ -273,6 +353,18 @@ public sealed class AssParserTests
     public void TemplaterLines_AreIgnored(string effect)
     {
         Assert.Empty(Parse($"Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,{effect},{{\\k50}}Hi").Events);
+    }
+
+    [Theory]
+    [InlineData("legend")]
+    [InlineData("Legend")]
+    public void KaraokeMugenLegendLines_AreNotWords(string effect)
+    {
+        var doc = Parse(
+            $"Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,{effect},{{\\k1000}}{{\\k0}}Main | Backing",
+            "Dialogue: 0,0:00:02.00,0:00:05.00,Default,,0,0,0,,{\\k50}Sung");
+
+        Assert.Equal("Sung", Text(Assert.Single(doc.Events)));
     }
 
     [Theory]

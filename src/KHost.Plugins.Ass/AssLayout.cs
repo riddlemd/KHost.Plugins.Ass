@@ -11,12 +11,17 @@ namespace KHost.Plugins.Ass;
 /// later). The file's author chose when a line appears; nothing is shown early or held late here.</para>
 /// <para><b>Placement</b> follows the style's alignment and margins, or <c>\pos</c>/<c>\an</c>
 /// overrides, in PlayRes space. Each line gets a box whose height makes the screen draw at the
-/// style's font size (the screen draws at 0.82 of the box height), and whose width is estimated from
-/// its text; the screen draws from the box's left edge, so centred and right-aligned lines are
-/// positioned by that width. A <c>\N</c> break is a separate line in the same page, stacked from the
-/// anchor. Lines that have no <c>\pos</c> and are up at the same time are kept off each other the
-/// way libass does it (shifted up from a bottom or middle alignment, down from a top one); a
-/// positioned line is where it says, however it overlaps.</para>
+/// style's font size (the screen draws at 0.82 of the box height) and whose width is the room the
+/// file gives it: between the margins, or for a <c>\pos</c> from the anchor to the frame's edge
+/// (both edges, evenly, for a centred one), so the anchor stays at the edge or centre the line is
+/// aligned to. The line's horizontal alignment (left, centre, right) becomes
+/// <see cref="LyricLine.Alignment"/> (<c>Start</c>, <c>Center</c>, <c>End</c>, mirrored in a
+/// right-to-left song), and the screen places the words in the box by it. How wide the words draw is
+/// never guessed: the screens' fonts differ, CJK most. A <c>\N</c> break is a separate line in the
+/// same page, stacked from the anchor. Lines that have no <c>\pos</c> and are up at the same time are
+/// kept off each other the way libass does it (shifted up from a bottom or middle alignment, down
+/// from a top one); with no width to go on, two such lines on one row are kept apart whichever side
+/// each is aligned to. A positioned line is where it says, however it overlaps.</para>
 /// <para><b>Count-ins</b> are drawn over the first line of a page that follows eight or more seconds
 /// with nothing sung.</para>
 /// </remarks>
@@ -31,13 +36,13 @@ internal static partial class AssLayout
     /// <summary>The screen draws text at this fraction of a box's height.</summary>
     private const double FontPerBoxHeight = 0.82;
 
-    // The average character of the screen's sans-serif runs a little over half its size.
-    private const double CharWidthPerFont = 0.56;
-
     [GeneratedRegex(@"[\p{IsHebrew}\p{IsArabic}]")]
     private static partial Regex RightToLeftLetter();
 
-    private sealed record Placed(AssEvent Event, double From, double Until, double LineHeight, double Top, double Left, double Right, double[] Xs, double[] Widths);
+    private sealed record Placed(AssEvent Event, double From, double Until, double LineHeight, double Top, double Left, double Width, LyricAlignment Alignment)
+    {
+        public double Right => Left + Width;
+    }
 
     public static TimedLyrics? Lay(AssDocument document)
     {
@@ -47,6 +52,7 @@ internal static partial class AssLayout
         if (events.Count == 0) return null;
 
         double width = document.PlayResX, height = document.PlayResY;
+        var rightToLeft = events.Any(e => e.Lines.Any(l => l.Any(s => RightToLeftLetter().IsMatch(s.Text))));
 
         var placed = new List<Placed>(events.Count);
         var staying = new List<Placed>();
@@ -56,7 +62,7 @@ internal static partial class AssLayout
             var from = e.StartSeconds;
             var until = Math.Max(e.EndSeconds, e.LastSyllableSeconds);
 
-            var box = Place(e, width, height, from, until);
+            var box = Place(e, width, height, from, until, rightToLeft);
 
             if (!e.HasPosition)
             {
@@ -77,7 +83,7 @@ internal static partial class AssLayout
             Bounds = new LyricBox(0, 0, width, height),
             Pages = pages,
             CountIns = CountIns(placed, width, height),
-            IsRightToLeft = events.Any(e => e.Lines.Any(l => l.Any(s => RightToLeftLetter().IsMatch(s.Text)))),
+            IsRightToLeft = rightToLeft,
         };
     }
 
@@ -92,14 +98,15 @@ internal static partial class AssLayout
         [
             .. p.Event.Lines.Select((line, i) => new LyricLine
             {
-                Position = new LyricBox(p.Xs[i], p.Top + i * p.LineHeight, p.Widths[i], p.LineHeight),
+                Position = new LyricBox(p.Left, p.Top + i * p.LineHeight, p.Width, p.LineHeight),
+                Alignment = p.Alignment,
                 Syllables = [.. line.Select(s => new LyricSyllable(s.StartSeconds, s.EndSeconds, s.Text))],
             }),
         ],
     };
 
     /// <summary>Where an event's block of lines goes before any collision is resolved.</summary>
-    private static Placed Place(AssEvent e, double width, double height, double from, double until)
+    private static Placed Place(AssEvent e, double width, double height, double from, double until, bool rightToLeft)
     {
         var font = Math.Clamp(e.FontSize, 1, height);
         var lineHeight = font / FontPerBoxHeight;
@@ -108,21 +115,35 @@ internal static partial class AssLayout
         var column = (e.Alignment - 1) % 3;   // 0 left, 1 centre, 2 right
         var row = (e.Alignment - 1) / 3;      // 0 bottom, 1 middle, 2 top
 
-        var available = Math.Max(lineHeight, width - e.MarginL - e.MarginR);
-        double anchorX, room;
+        double left, room;
 
         if (e.HasPosition)
         {
-            anchorX = e.PosX!.Value;
-            room = column switch { 0 => width - anchorX, 1 => 2 * Math.Min(anchorX, width - anchorX), _ => anchorX };
+            // From the anchor to the frame, the anchor kept where the alignment puts it.
+            var anchorX = Math.Clamp(e.PosX!.Value, 0, width);
+            var half = Math.Min(anchorX, width - anchorX);
+            (left, room) = column switch
+            {
+                0 => (anchorX, width - anchorX),
+                1 => (anchorX - half, 2 * half),
+                _ => (0, anchorX),
+            };
         }
         else
         {
-            anchorX = column switch { 0 => e.MarginL, 1 => e.MarginL + (width - e.MarginL - e.MarginR) / 2, _ => width - e.MarginR };
-            room = available;
+            (left, room) = (e.MarginL, width - e.MarginL - e.MarginR);
         }
 
-        room = Math.Max(lineHeight, room);
+        // An anchor on the frame's edge, or margins that meet, leave no room: the line still gets
+        // one letter's worth, on the side its alignment holds, and stays inside the frame.
+        var least = Math.Min(width, lineHeight);
+        if (room < least)
+        {
+            left = column switch { 0 => left, 1 => left + room / 2 - least / 2, _ => left + room - least };
+            room = least;
+        }
+
+        left = Math.Clamp(left, 0, Math.Max(0, width - room));
 
         var anchorY = e.HasPosition
             ? e.PosY!.Value
@@ -131,21 +152,17 @@ internal static partial class AssLayout
         var top = row switch { 0 => anchorY - blockHeight, 1 => anchorY - blockHeight / 2, _ => anchorY };
         top = Math.Clamp(top, 0, Math.Max(0, height - blockHeight));
 
-        var xs = new double[e.Lines.Count];
-        var widths = new double[e.Lines.Count];
-
-        for (var i = 0; i < e.Lines.Count; i++)
-        {
-            var characters = e.Lines[i].Sum(s => s.Text.Length);
-            var w = Math.Min(room, Math.Max(lineHeight, characters * font * CharWidthPerFont));
-            var x = column switch { 0 => anchorX, 1 => anchorX - w / 2, _ => anchorX - w };
-
-            widths[i] = w;
-            xs[i] = Math.Clamp(x, 0, Math.Max(0, width - w));
-        }
-
-        return new Placed(e, from, until, lineHeight, top, xs.Min(), Enumerable.Range(0, xs.Length).Max(i => xs[i] + widths[i]), xs, widths);
+        return new Placed(e, from, until, lineHeight, top, left, room, Alignment(column, rightToLeft));
     }
+
+    /// <summary>A line's place across its box, read in the song's direction: left is where a
+    /// left-to-right line starts and a right-to-left one ends.</summary>
+    private static LyricAlignment Alignment(int column, bool rightToLeft) => column switch
+    {
+        0 => rightToLeft ? LyricAlignment.End : LyricAlignment.Start,
+        1 => LyricAlignment.Center,
+        _ => rightToLeft ? LyricAlignment.Start : LyricAlignment.End,
+    };
 
     /// <summary>Moves a block clear of the unpositioned blocks already up at the same time, away from
     /// the edge its alignment is anchored to.</summary>

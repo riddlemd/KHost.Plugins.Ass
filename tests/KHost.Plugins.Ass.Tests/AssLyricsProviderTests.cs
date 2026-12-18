@@ -1,4 +1,6 @@
 using System.Text;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace KHost.Plugins.Ass.Tests;
 
@@ -102,22 +104,13 @@ public sealed class AssLyricsProviderTests : IDisposable
     }
 
     [Fact]
-    public void TheAssComesBeforeTheSsa()
+    public async Task TheAssComesBeforeTheSsa()
     {
         var song = Touch("Song.mp4");
         Touch("Song.ssa", Script + "Dialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,From ssa\n");
         Touch("Song.ass", Script + "Dialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,From ass\n");
 
-        Assert.Equal(Path.Combine(_dir, "Song.ass"), AssLyricsProvider.FindAss(song));
-    }
-
-    [Fact]
-    public void TheSsa_IsFoundWhenThereIsNoAss()
-    {
-        var song = Touch("Song.mp4");
-        var ssa = Touch("Song.ssa", Script + Line);
-
-        Assert.Equal(ssa, AssLyricsProvider.FindAss(song));
+        Assert.Equal("From ass", Words((await _provider.GetTimedLyricsAsync(song))!));
     }
 
     // --- reading ---
@@ -157,13 +150,74 @@ public sealed class AssLyricsProviderTests : IDisposable
         Assert.Null(await _provider.GetTimedLyricsAsync(song));
     }
 
+    // A Comment line with no Effect is a line its author switched off.
     [Fact]
-    public async Task AnAssWithNoLines_GivesNull()
+    public async Task AnAssWithOnlyCommentedOutLines_GivesNull()
     {
         var song = Touch("Song.mp4");
         Touch("Song.ass", Script + "Comment: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,{\\k100}Hello\n");
 
         Assert.Null(await _provider.GetTimedLyricsAsync(song));
+    }
+
+    // --- real-world shapes (Fixtures/README.md) ---
+
+    private string Fixture(string name)
+    {
+        var song = Touch("Song.mp4");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Fixtures", name), Path.Combine(_dir, "Song.ass"));
+        return song;
+    }
+
+    private static List<string> AllWords(Abstractions.Models.TimedLyrics lyrics)
+        => [.. lyrics.Pages.SelectMany(p => p.Lines).Select(l => string.Concat(l.Syllables.Select(s => s.Text)))];
+
+    // Karaoke Mugen ships Aegisub templater output: every Dialogue is a generated fx line, and the
+    // words are the karaoke Comment lines the templater commented out.
+    [Fact]
+    public async Task TemplaterOutput_ShowsTheKaraokeCommentLines_WithTheirOwnTimesAndStyles()
+    {
+        var lyrics = await _provider.GetTimedLyricsAsync(Fixture("templater-output.ass"));
+
+        Assert.NotNull(lyrics);
+        Assert.Equal(["La la la", "Oooh"], AllWords(lyrics));
+
+        var first = lyrics.Pages[0];
+        Assert.Equal(6.0, first.ShowFromSeconds, 6);
+        Assert.Equal(8.5, first.ShowUntilSeconds, 6);
+        Assert.Equal("Ann", first.Voice);
+        Assert.Equal(new Abstractions.Models.LyricColor(0xFF, 0x8A, 0x00), first.Active);
+        Assert.Equal([6.0, 6.5, 7.0], first.Lines[0].Syllables.Select(s => Math.Round(s.StartSeconds, 6)));
+
+        Assert.Equal(new Abstractions.Models.LyricColor(0xFF, 0x57, 0x57), lyrics.Pages[1].Active);
+    }
+
+    // Karaoke Mugen's legend ("Main | Backing") names the singers' colours; it is not sung, so it
+    // neither shows nor stands in for the words.
+    [Fact]
+    public async Task TemplaterOutputWithALegend_ShowsTheKaraokeCommentLines_AndNotTheLegend()
+    {
+        var lyrics = await _provider.GetTimedLyricsAsync(Fixture("templater-output-legend.ass"));
+
+        Assert.NotNull(lyrics);
+        Assert.Equal(["La la la", "Oooh"], AllWords(lyrics));
+    }
+
+    // Aegisub's furigana syntax: the templater draws the reading after the pipe small above the
+    // word, so on a KHost screen only the word shows; a # syllable lengthens the one before it.
+    [Fact]
+    public async Task Furigana_ShowsTheWordWithoutItsReading()
+    {
+        var lyrics = await _provider.GetTimedLyricsAsync(Fixture("furigana.ass"));
+
+        Assert.NotNull(lyrics);
+        Assert.Equal(["今日は雨", "明た"], AllWords(lyrics));
+
+        var line = lyrics.Pages[0].Lines[0].Syllables;
+        Assert.Equal(["今日", "は", "雨"], line.Select(s => s.Text));
+        Assert.Equal([1.0, 1.4, 1.7], line.Select(s => Math.Round(s.StartSeconds, 6)));
+        Assert.Equal([1.4, 1.7, 2.2], line.Select(s => Math.Round(s.EndSeconds, 6)));
+        Assert.Equal([4.0, 4.6], lyrics.Pages[1].Lines[0].Syllables.Select(s => Math.Round(s.StartSeconds, 6)));
     }
 
     [Fact]
@@ -231,7 +285,38 @@ public sealed class AssLyricsProviderTests : IDisposable
 
     [Fact]
     public void TheHostsConstructor_TakesAContextItNeverReads()
-        => Assert.NotNull(new AssLyricsProvider(null!));
+        => Assert.NotNull(new AssLyricsProvider(null!, NullLogger<AssLyricsProvider>.Instance));
+
+    // A file another program holds open is a song with no words this time, not a failed song.
+    [Fact]
+    public async Task AFileThatCannotBeRead_GivesNull_AndIsLoggedAsAWarning()
+    {
+        var song = Touch("Song.mp4");
+        var ass = Touch("Song.ass", Script + Line);
+        var logger = new ListLogger<AssLyricsProvider>();
+        var provider = new AssLyricsProvider(null!, logger);
+
+        using (new FileStream(ass, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Null(await provider.GetTimedLyricsAsync(song));
+        }
+
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains(song, entry.Message);
+        Assert.NotNull(entry.Exception);
+    }
+
+    [Fact]
+    public async Task AReadableFile_LogsNothing()
+    {
+        var song = Touch("Song.mp4");
+        Touch("Song.ass", Script + Line);
+        var logger = new ListLogger<AssLyricsProvider>();
+
+        Assert.NotNull(await new AssLyricsProvider(null!, logger).GetTimedLyricsAsync(song));
+        Assert.Empty(logger.Entries);
+    }
 
     // --- encodings ---
 
@@ -261,24 +346,4 @@ public sealed class AssLyricsProviderTests : IDisposable
 
         Assert.Equal("Café world", Words((await _provider.GetTimedLyricsAsync(song))!));
     }
-
-    [Fact]
-    public void Decode_ReadsUtf8_WithOrWithoutAMark()
-    {
-        var text = "Dialogue: Café";
-        Assert.Equal(text, AssLyricsProvider.Decode(Encoding.UTF8.GetBytes(text)));
-        Assert.Equal(text, AssLyricsProvider.Decode([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(text)]));
-    }
-
-    [Fact]
-    public void Decode_ReadsBothUtf16Orders_WhenMarked()
-    {
-        var text = "Dialogue: Café";
-        Assert.Equal(text, AssLyricsProvider.Decode([0xFF, 0xFE, .. Encoding.Unicode.GetBytes(text)]));
-        Assert.Equal(text, AssLyricsProvider.Decode([0xFE, 0xFF, .. Encoding.BigEndianUnicode.GetBytes(text)]));
-    }
-
-    [Fact]
-    public void Decode_FallsBackToLatin1_ForOlderFiles()
-        => Assert.Equal("Dialogue: Café", AssLyricsProvider.Decode(Encoding.Latin1.GetBytes("Dialogue: Café")));
 }

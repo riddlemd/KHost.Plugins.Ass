@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using KHost.Abstractions.Models;
+using KHost.Common.Lyrics;
 
 namespace KHost.Plugins.Ass;
 
@@ -24,6 +25,10 @@ internal sealed record AssTextResult(
 /// <c>\t(...)</c>, <c>\clip(...)</c> and the like, is skipped, as is a block with no backslash (a
 /// comment). A size or colour counts only before the first visible character; a position or
 /// alignment counts wherever it first appears, as in libass.
+/// <para>In a file written for Aegisub's karaoke templater, a karaoke-timed line is read the way the
+/// templater (karaskel) reads it: <c>base|reading</c> (or a fullwidth <c>｜</c>) is furigana, which the
+/// templater draws small above the word, so only the base is shown; and a syllable starting with
+/// <c>#</c> (or <c>＃</c>) lengthens the one before it and shows nothing of its own.</para>
 /// </remarks>
 internal static partial class AssText
 {
@@ -35,9 +40,6 @@ internal static partial class AssText
     [GeneratedRegex(@"^(\d+(?:\.\d+)?)$")]
     private static partial Regex Number();
 
-    [GeneratedRegex(@"(?<=\S)(?=\s)")]
-    private static partial Regex WordBreak();
-
     private sealed class Segment(double start, double duration)
     {
         public double Start { get; } = start;
@@ -48,7 +50,9 @@ internal static partial class AssText
     /// <param name="text">The text field, commas and all.</param>
     /// <param name="eventSeconds">How long the line is up: what a line with no karaoke timing is swept over.</param>
     /// <param name="newlineBreaks">Whether <c>\n</c> breaks the line (WrapStyle 2) or reads as a space.</param>
-    public static AssTextResult Parse(string text, double eventSeconds, bool newlineBreaks)
+    /// <param name="furigana">Whether the file is written for Aegisub's karaoke templater, whose
+    /// furigana and multi-highlight syntax then applies to karaoke-timed text.</param>
+    public static AssTextResult Parse(string text, double eventSeconds, bool newlineBreaks, bool furigana = false)
     {
         var segments = new List<Segment>();
         var current = new Segment(0, 0);
@@ -190,30 +194,73 @@ internal static partial class AssText
             i++;
         }
 
-        var timed = anyKaraoke ? segments : Spread(segments[0].Text.ToString(), eventSeconds);
+        var lines = anyKaraoke ? Lines(furigana ? Karaskel(segments) : segments) : Spread(segments[0].Text.ToString(), eventSeconds);
 
-        return new AssTextResult(Lines(timed), alignment, posX, posY, fontSize, primary, secondary);
+        return new AssTextResult(lines, alignment, posX, posY, fontSize, primary, secondary);
     }
 
-    /// <summary>A line timed only as a whole: its words share the time in proportion to their length.</summary>
-    private static List<Segment> Spread(string text, double seconds)
+    /// <summary>A line timed only as a whole: its words share the time in proportion to their length,
+    /// across every line of the event, as <see cref="LyricSyllables.SpreadByLength"/> shares them.</summary>
+    private static List<IReadOnlyList<AssSyllable>> Spread(string text, double seconds)
     {
-        var pieces = WordBreak().Split(text).Where(p => p.Length > 0).ToList();
-        var weights = pieces.Select(p => (double)Math.Max(1, p.Trim().Length)).ToList();
-        var total = weights.Sum();
+        var lines = text.Split('\n');
+        var letters = lines.Select(Letters).ToArray();
+        var total = (double)letters.Sum();
 
-        var segments = new List<Segment>();
+        var result = new List<IReadOnlyList<AssSyllable>>();
         var at = 0.0;
-        for (var i = 0; i < pieces.Count; i++)
+        for (var i = 0; i < lines.Length; i++)
         {
-            var span = seconds * weights[i] / total;
-            var segment = new Segment(at, span);
-            segment.Text.Append(pieces[i]);
-            segments.Add(segment);
-            at += span;
+            if (letters[i] == 0) continue;
+
+            // Each line gets its letters' share of the event, then spreads it over its own words.
+            var until = at + seconds * letters[i] / total;
+            result.Add([.. LyricSyllables.SpreadByLength(at, until, lines[i]).Select(s => new AssSyllable(s.StartSeconds, s.EndSeconds, s.Text))]);
+            at = until;
         }
 
-        return segments;
+        return result;
+    }
+
+    private static int Letters(string line) => line.Count(c => !char.IsWhiteSpace(c));
+
+    /// <summary>Karaoke syllables as Aegisub's karaskel reads them: a syllable whose text (past its
+    /// spaces) starts with <c>#</c> or <c>＃</c> is another highlight of the one before, so it adds its
+    /// time to that one and its text is dropped; a reading after <c>|</c> or <c>｜</c> is furigana, drawn
+    /// apart from the line, and dropped. The text before the first tag never joins.</summary>
+    private static List<Segment> Karaskel(List<Segment> segments)
+    {
+        var result = new List<Segment>(segments.Count);
+
+        foreach (var segment in segments)
+        {
+            var text = segment.Text.ToString();
+            var core = text.Trim(' ', '\t');
+
+            if (result.Count > 0 && core.Length > 0 && core[0] is '#' or '＃')
+            {
+                var previous = result[^1];
+                var joined = new Segment(previous.Start, segment.Start + segment.Duration - previous.Start);
+                joined.Text.Append(previous.Text);
+                result[^1] = joined;
+                continue;
+            }
+
+            var pipe = text.IndexOfAny(['|', '｜']);
+            if (pipe >= 0)
+            {
+                // The reading runs to the end of the syllable; a line break after it is still the line's.
+                var breakAt = text.IndexOf('\n', pipe);
+                var trailing = text.Length - text.TrimEnd(' ', '\t').Length;
+                text = text[..pipe] + (breakAt >= 0 ? text[breakAt..] : text[^trailing..]);
+            }
+
+            var kept = new Segment(segment.Start, segment.Duration);
+            kept.Text.Append(text);
+            result.Add(kept);
+        }
+
+        return result;
     }
 
     /// <summary>Splits timed segments into lines at their breaks and tidies each line's spacing.</summary>
