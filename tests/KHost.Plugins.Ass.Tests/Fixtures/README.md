@@ -7,3 +7,4 @@ cannot itself be committed (the lyrics are under copyright).
 | File | Copies the structure of | Source | Licence |
 |---|---|---|---|
 | `templater-output.ass` | Karaoke Mugen / kara.moe karaoke base files: Aegisub karaoke-templater output, where every Dialogue line has Effect `fx` and the sung lines are `Comment:` lines with Effect `karaoke` (plus `template`/`code` lines and a commented-out kanji line with no Effect) | hand-made; structure from https://gitlab.com/kara.moe/karaokebase (`lyrics/*.ass`) and Aegisub's `kara-templater.lua` | MIT (this repository) |
+| `templater-output-legend.ass` | The same, with the Dialogue line Karaoke Mugen recommends at the start to name each style's singer (Effect `legend`, text `Main \| Backing` in the real file) | hand-made; structure from https://gitlab.com/kara.moe/karaokebase (`lyrics/85a2efa2-….ass`) and https://docs.karaokes.moe/contrib-guide/create-karaoke/karaoke-advanced/ ("insert a legend") | MIT (this repository) |

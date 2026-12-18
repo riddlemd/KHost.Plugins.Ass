@@ -18,7 +18,8 @@ namespace KHost.Plugins.Ass;
 /// <item><c>[Events]</c>: the <c>Dialogue:</c> lines, less those whose Effect marks them as Aegisub
 /// karaoke-templater machinery (<c>fx</c>, <c>template</c>, <c>code</c>, <c>mixin</c>): the templater
 /// writes one such line per syllable per effect over a commented source line, and drawing those would
-/// be hundreds of overlapping copies of one lyric. The plain <c>karaoke</c> effect is kept.
+/// be hundreds of overlapping copies of one lyric. So is a Karaoke Mugen <c>legend</c> line, which
+/// names each style's singer rather than being sung. The plain <c>karaoke</c> effect is kept.
 /// <c>Comment:</c> lines are not shown, with one exception: when no Dialogue line is left with words,
 /// the file is templater output (Karaoke Mugen ships these), and its words are the Comment lines with
 /// Effect <c>karaoke</c>, the source lines the templater commented out and marked so. A Comment line
@@ -56,6 +57,11 @@ internal static partial class AssParser
         ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"];
 
     private static readonly string[] TemplaterEffects = ["fx", "template", "code", "mixin"];
+
+    /// <summary>Effects that mark a Dialogue line as something other than words to sing: Karaoke
+    /// Mugen's <c>legend</c>, which names each style's singer at the start of a song
+    /// (<c>Main | Backing</c>).</summary>
+    private static readonly string[] NotLyricEffects = ["legend"];
 
     /// <summary>The Effect Aegisub's templater gives the source line it commented out.</summary>
     private const string KaraokeSourceEffect = "karaoke";
@@ -128,7 +134,7 @@ internal static partial class AssParser
         var format = eventFormat ?? EventFormatDefault;
 
         var newlineBreaks = wrapStyle == 2;
-        var events = Events(dialogues, format, styles, newlineBreaks, effect => !IsTemplaterEffect(effect));
+        var events = Events(dialogues, format, styles, newlineBreaks, IsLyricEffect);
 
         // Templater output: every Dialogue is a generated effect line, and the words are the source
         // lines the templater commented out.
@@ -288,7 +294,10 @@ internal static partial class AssParser
             lines);
     }
 
-    private static bool IsTemplaterEffect(string? effect) => TemplaterEffects.Contains(FirstWord(effect));
+    /// <summary>Whether a Dialogue line with this Effect is words to sing: not templater machinery,
+    /// nor a legend.</summary>
+    private static bool IsLyricEffect(string? effect)
+        => FirstWord(effect) is var first && !TemplaterEffects.Contains(first) && !NotLyricEffects.Contains(first);
 
     /// <summary>An Effect's first word in lower case (<c>template</c> of <c>template pre-line all</c>),
     /// or empty for none.</summary>

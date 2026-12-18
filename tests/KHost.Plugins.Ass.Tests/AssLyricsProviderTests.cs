@@ -192,6 +192,17 @@ public sealed class AssLyricsProviderTests : IDisposable
         Assert.Equal(new Abstractions.Models.LyricColor(0xFF, 0x57, 0x57), lyrics.Pages[1].Active);
     }
 
+    // Karaoke Mugen's legend ("Main | Backing") names the singers' colours; it is not sung, so it
+    // neither shows nor stands in for the words.
+    [Fact]
+    public async Task TemplaterOutputWithALegend_ShowsTheKaraokeCommentLines_AndNotTheLegend()
+    {
+        var lyrics = await _provider.GetTimedLyricsAsync(Fixture("templater-output-legend.ass"));
+
+        Assert.NotNull(lyrics);
+        Assert.Equal(["La la la", "Oooh"], AllWords(lyrics));
+    }
+
     [Fact]
     public async Task NotAnAssAtAll_GivesNull()
     {

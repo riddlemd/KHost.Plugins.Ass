@@ -41,6 +41,7 @@ Files are read as UTF-8 (with or without a BOM) or UTF-16 with a BOM, else as La
 
 - `Comment:` lines, and `Dialogue:` lines whose Effect is `fx`, `template`, `code` or `mixin` (Aegisub karaoke
   templater output, which would draw one copy of the lyric per syllable). Effect `karaoke` is kept.
+- `Dialogue:` lines whose Effect is `legend`: Karaoke Mugen's key to which colour is which singer, not words to sing.
 - Except in templater output (Karaoke Mugen / kara.moe files): when no `Dialogue:` line is left with words, the
   `Comment:` lines with Effect `karaoke` are the words, each with its own times, style and singer. Those are the
   source lines Aegisub's templater commented out. A `Comment:` line with any other Effect is never shown.

@@ -314,6 +314,18 @@ public sealed class AssParserTests
     }
 
     [Theory]
+    [InlineData("legend")]
+    [InlineData("Legend")]
+    public void KaraokeMugenLegendLines_AreNotWords(string effect)
+    {
+        var doc = Parse(
+            $"Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,{effect},{{\\k1000}}{{\\k0}}Main | Backing",
+            "Dialogue: 0,0:00:02.00,0:00:05.00,Default,,0,0,0,,{\\k50}Sung");
+
+        Assert.Equal("Sung", Text(Assert.Single(doc.Events)));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("karaoke")]
     [InlineData("Karaoke")]
