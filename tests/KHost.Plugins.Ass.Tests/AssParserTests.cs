@@ -238,6 +238,48 @@ public sealed class AssParserTests
         Assert.Equal("Well, well, well", Text(Only("Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,Well, well, well")));
     }
 
+    private const string Template = "Comment: 0,0:00:00.00,0:00:00.00,Default,,0,0,0,template syl,{\\an5}";
+
+    [Fact]
+    public void Furigana_InATemplatedFile_KeepsTheWordAndDropsTheReading()
+    {
+        var doc = Parse(Template, "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\k20}星|ほし {\\k30}の{\\k40}空｜!そら");
+
+        Assert.Equal(["星 ", "の", "空"], Assert.Single(doc.Events).Lines[0].Select(s => s.Text));
+    }
+
+    [Theory]
+    [InlineData("#")]
+    [InlineData("＃")]
+    [InlineData("#|し")]
+    [InlineData("#tag")]
+    public void AHashSyllable_InATemplatedFile_LengthensTheOneBefore(string hash)
+    {
+        var doc = Parse(Template, $"Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{{\\k20}}明日{{\\k30}}{hash}{{\\k40}}ま");
+
+        var line = Assert.Single(doc.Events).Lines[0];
+        Assert.Equal(["明日", "ま"], line.Select(s => s.Text));
+        Assert.Equal(0.5, line[0].EndSeconds, 6);
+        Assert.Equal(0.5, line[1].StartSeconds, 6);
+    }
+
+    [Fact]
+    public void FuriganaBesideABreak_KeepsTheNextLine()
+    {
+        var doc = Parse(Template, "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\k20}星|ほし\\Nnext");
+
+        Assert.Equal(["星", "next"], Assert.Single(doc.Events).Lines.Select(l => string.Concat(l.Select(s => s.Text))));
+    }
+
+    // Without the templater no renderer reads the syntax: libass draws the pipe, and so does KHost.
+    [Fact]
+    public void PipesAndHashes_InAFileWithNoTemplates_AreText()
+    {
+        var e = Only("Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,{\\k20}Rock | {\\k20}#1");
+
+        Assert.Equal("Rock | #1", Text(e));
+    }
+
     [Fact]
     public void ADrawing_IsNotText()
     {

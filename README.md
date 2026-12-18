@@ -34,6 +34,8 @@ Needs KHost 2.6.0 or later.
 | Dialogue `Name` / `Actor` | the page's singer, for duets |
 | `\N` | a new line on the same page; `\n` is a space (a line break under `WrapStyle: 2`); `\h` a space |
 | `.ssa` | its decimal colours and legacy alignment numbers |
+| Aegisub furigana, `base\|reading` or `base｜reading` (only in a file with karaoke templates, templater code or its output) | the base is shown; the reading, which the templater draws small above it, is dropped |
+| A syllable starting with `#` or `＃` (Aegisub multi-highlight, same files) | lengthens the syllable before it |
 
 Files are read as UTF-8 (with or without a BOM) or UTF-16 with a BOM, else as Latin-1. Files over 4 MB are skipped.
 
@@ -41,13 +43,15 @@ Files are read as UTF-8 (with or without a BOM) or UTF-16 with a BOM, else as La
 
 - `Comment:` lines, and `Dialogue:` lines whose Effect is `fx`, `template`, `code` or `mixin` (Aegisub karaoke
   templater output, which would draw one copy of the lyric per syllable). Effect `karaoke` is kept.
-- `Dialogue:` lines whose Effect is `legend`: Karaoke Mugen's key to which colour is which singer, not words to sing.
 - Except in templater output (Karaoke Mugen / kara.moe files): when no `Dialogue:` line is left with words, the
   `Comment:` lines with Effect `karaoke` are the words, each with its own times, style and singer. Those are the
   source lines Aegisub's templater commented out. A `Comment:` line with any other Effect is never shown.
+- `Dialogue:` lines whose Effect is `legend`: Karaoke Mugen's key to which colour is which singer, not words to sing.
 - Drawings (`\p`), and every other override: fonts, borders, blur, fades, clips, `\t(...)` animation, `\org`,
   `\move` motion, scrolling and banner effects.
 - A size or colour set after the first letter of a line; `[Fonts]`, `[Graphics]` and unknown sections.
+- Lead-in placeholder syllables some templates ask for (yuna0x0/karaoke-ass's `＿` bar and `・` beat dots) are
+  that template's own convention, not Aegisub's, and are shown as written.
 - Exact duplicates of a line (same time, text, place and singer), such as layered shadow copies.
 
 Lines at the same time without a `\pos` are stacked so they do not overlap, as libass does it.

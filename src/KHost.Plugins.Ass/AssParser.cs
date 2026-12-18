@@ -26,6 +26,8 @@ namespace KHost.Plugins.Ass;
 /// with any other Effect (a template, code, or none: a line its author switched off) is never words.
 /// Lines that are nothing but drawings, or empty, are dropped, and so is an exact duplicate (same
 /// time, text, place and singer), as layered shadow copies are.</item>
+/// <item>In a file written for Aegisub's karaoke templater, furigana (<c>base|reading</c>) shows only
+/// its base, and a <c>#</c> syllable lengthens the one before it (see <see cref="AssText"/>).</item>
 /// <item><c>[Fonts]</c>, <c>[Graphics]</c> and unknown sections are ignored.</item>
 /// </list>
 /// </remarks>
@@ -134,19 +136,20 @@ internal static partial class AssParser
         var format = eventFormat ?? EventFormatDefault;
 
         var newlineBreaks = wrapStyle == 2;
-        var events = Events(dialogues, format, styles, newlineBreaks, IsLyricEffect);
+        var templated = IsWrittenForTheTemplater(dialogues, comments, format);
+        var events = Events(dialogues, format, styles, newlineBreaks, templated, IsLyricEffect);
 
         // Templater output: every Dialogue is a generated effect line, and the words are the source
         // lines the templater commented out.
         if (events.Count == 0)
-            events = Events(comments, format, styles, newlineBreaks, effect => FirstWord(effect) == KaraokeSourceEffect);
+            events = Events(comments, format, styles, newlineBreaks, templated, effect => FirstWord(effect) == KaraokeSourceEffect);
 
         return new AssDocument(width, height, events);
     }
 
     /// <summary>The lines of <paramref name="values"/> whose Effect <paramref name="shown"/> accepts and
     /// that have words, in file order, each exact duplicate once.</summary>
-    private static List<AssEvent> Events(List<string> values, string[] format, Dictionary<string, AssStyle> styles, bool newlineBreaks, Func<string?, bool> shown)
+    private static List<AssEvent> Events(List<string> values, string[] format, Dictionary<string, AssStyle> styles, bool newlineBreaks, bool furigana, Func<string?, bool> shown)
     {
         var events = new List<AssEvent>();
         var seen = new HashSet<string>();
@@ -156,7 +159,7 @@ internal static partial class AssParser
             AssEvent? parsed;
             try
             {
-                parsed = ParseEvent(value, format, styles, newlineBreaks, shown);
+                parsed = ParseEvent(value, format, styles, newlineBreaks, furigana, shown);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -172,6 +175,18 @@ internal static partial class AssParser
         }
 
         return events;
+    }
+
+    /// <summary>Whether the file is written for Aegisub's karaoke templater: it holds templates or
+    /// templater code, the karaoke lines the templater commented out, or the lines it generated.
+    /// Only there is <c>base|reading</c> furigana rather than text: the templater draws the reading;
+    /// a plain renderer, libass included, draws the pipe.</summary>
+    private static bool IsWrittenForTheTemplater(List<string> dialogues, List<string> comments, string[] format)
+    {
+        string EffectOf(string value) => FirstWord(Field(value.Split(',', format.Length), format, "effect"));
+
+        return comments.Any(c => EffectOf(c) is "template" or "code" or "mixin" or KaraokeSourceEffect)
+            || dialogues.Any(d => EffectOf(d) == "fx");
     }
 
     /// <summary>The coordinate space: both sizes when given, one derived from the other at 4:3, or the
@@ -245,7 +260,7 @@ internal static partial class AssParser
         _ => null,
     };
 
-    private static AssEvent? ParseEvent(string value, string[] format, Dictionary<string, AssStyle> styles, bool newlineBreaks, Func<string?, bool> shown)
+    private static AssEvent? ParseEvent(string value, string[] format, Dictionary<string, AssStyle> styles, bool newlineBreaks, bool furigana, Func<string?, bool> shown)
     {
         var textAt = IndexOf(format, "text");
         var startAt = IndexOf(format, "start");
@@ -264,7 +279,7 @@ internal static partial class AssParser
         var styleName = NormalizeStyleName(Field(parts, format, "style"));
         var style = styles.GetValueOrDefault(styleName) ?? styles.GetValueOrDefault("Default") ?? DefaultStyle;
 
-        var result = AssText.Parse(parts[textAt], end - start, newlineBreaks);
+        var result = AssText.Parse(parts[textAt], end - start, newlineBreaks, furigana);
         if (result.Lines.Count == 0) return null;
 
         var lines = result.Lines

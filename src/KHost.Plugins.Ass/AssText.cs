@@ -25,6 +25,10 @@ internal sealed record AssTextResult(
 /// <c>\t(...)</c>, <c>\clip(...)</c> and the like, is skipped, as is a block with no backslash (a
 /// comment). A size or colour counts only before the first visible character; a position or
 /// alignment counts wherever it first appears, as in libass.
+/// <para>In a file written for Aegisub's karaoke templater, a karaoke-timed line is read the way the
+/// templater (karaskel) reads it: <c>base|reading</c> (or a fullwidth <c>｜</c>) is furigana, which the
+/// templater draws small above the word, so only the base is shown; and a syllable starting with
+/// <c>#</c> (or <c>＃</c>) lengthens the one before it and shows nothing of its own.</para>
 /// </remarks>
 internal static partial class AssText
 {
@@ -46,7 +50,9 @@ internal static partial class AssText
     /// <param name="text">The text field, commas and all.</param>
     /// <param name="eventSeconds">How long the line is up: what a line with no karaoke timing is swept over.</param>
     /// <param name="newlineBreaks">Whether <c>\n</c> breaks the line (WrapStyle 2) or reads as a space.</param>
-    public static AssTextResult Parse(string text, double eventSeconds, bool newlineBreaks)
+    /// <param name="furigana">Whether the file is written for Aegisub's karaoke templater, whose
+    /// furigana and multi-highlight syntax then applies to karaoke-timed text.</param>
+    public static AssTextResult Parse(string text, double eventSeconds, bool newlineBreaks, bool furigana = false)
     {
         var segments = new List<Segment>();
         var current = new Segment(0, 0);
@@ -188,7 +194,7 @@ internal static partial class AssText
             i++;
         }
 
-        var lines = anyKaraoke ? Lines(segments) : Spread(segments[0].Text.ToString(), eventSeconds);
+        var lines = anyKaraoke ? Lines(furigana ? Karaskel(segments) : segments) : Spread(segments[0].Text.ToString(), eventSeconds);
 
         return new AssTextResult(lines, alignment, posX, posY, fontSize, primary, secondary);
     }
@@ -217,6 +223,45 @@ internal static partial class AssText
     }
 
     private static int Letters(string line) => line.Count(c => !char.IsWhiteSpace(c));
+
+    /// <summary>Karaoke syllables as Aegisub's karaskel reads them: a syllable whose text (past its
+    /// spaces) starts with <c>#</c> or <c>＃</c> is another highlight of the one before, so it adds its
+    /// time to that one and its text is dropped; a reading after <c>|</c> or <c>｜</c> is furigana, drawn
+    /// apart from the line, and dropped. The text before the first tag never joins.</summary>
+    private static List<Segment> Karaskel(List<Segment> segments)
+    {
+        var result = new List<Segment>(segments.Count);
+
+        foreach (var segment in segments)
+        {
+            var text = segment.Text.ToString();
+            var core = text.Trim(' ', '\t');
+
+            if (result.Count > 0 && core.Length > 0 && core[0] is '#' or '＃')
+            {
+                var previous = result[^1];
+                var joined = new Segment(previous.Start, segment.Start + segment.Duration - previous.Start);
+                joined.Text.Append(previous.Text);
+                result[^1] = joined;
+                continue;
+            }
+
+            var pipe = text.IndexOfAny(['|', '｜']);
+            if (pipe >= 0)
+            {
+                // The reading runs to the end of the syllable; a line break after it is still the line's.
+                var breakAt = text.IndexOf('\n', pipe);
+                var trailing = text.Length - text.TrimEnd(' ', '\t').Length;
+                text = text[..pipe] + (breakAt >= 0 ? text[breakAt..] : text[^trailing..]);
+            }
+
+            var kept = new Segment(segment.Start, segment.Duration);
+            kept.Text.Append(text);
+            result.Add(kept);
+        }
+
+        return result;
+    }
 
     /// <summary>Splits timed segments into lines at their breaks and tidies each line's spacing.</summary>
     private static List<IReadOnlyList<AssSyllable>> Lines(List<Segment> segments)

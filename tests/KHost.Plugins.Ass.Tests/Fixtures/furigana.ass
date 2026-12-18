@@ -1,0 +1,20 @@
+[Script Info]
+; Hand-made test fixture (no real lyrics): the shape of an Aegisub karaoke-template source file (as in
+; yuna0x0/karaoke-ass), whose syllable-timed Dialogue lines carry furigana in Aegisub's syntax:
+; base|reading, and a syllable starting with # (or fullwidth) that extends the one before it.
+ScriptType: v4.00+
+WrapStyle: 2
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Kara,Arial,100,&H00FFFFFF,&H00FFFFFF,&H00301810,&HB4000000,0,0,0,0,100,100,0,0,1,6,3,4,100,100,60,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Comment: 0,0:00:00.00,0:00:00.00,Kara,,0,0,0,code once,gap = 120
+Comment: 0,0:00:00.00,0:00:00.00,Kara,,0,0,0,template pre-line,{\an4\pos(!$lleft!,!$ly!)}
+Comment: 4,0:00:00.00,0:00:00.00,Kara,,0,0,0,template furi,{\an4\pos(!$left!,!$top!)}
+Dialogue: 0,0:00:01.00,0:00:03.00,Kara,,0,0,0,,{\kf20}今日|きょ{\kf20}#|う{\kf30}は{\kf50}雨|<あめ
+Dialogue: 0,0:00:04.00,0:00:06.00,Kara,,0,0,0,,{\kf40}明｜あ{\kf20}＃｜し{\kf30}た

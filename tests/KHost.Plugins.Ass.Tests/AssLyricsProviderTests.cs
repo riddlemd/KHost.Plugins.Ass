@@ -203,6 +203,23 @@ public sealed class AssLyricsProviderTests : IDisposable
         Assert.Equal(["La la la", "Oooh"], AllWords(lyrics));
     }
 
+    // Aegisub's furigana syntax: the templater draws the reading after the pipe small above the
+    // word, so on a KHost screen only the word shows; a # syllable lengthens the one before it.
+    [Fact]
+    public async Task Furigana_ShowsTheWordWithoutItsReading()
+    {
+        var lyrics = await _provider.GetTimedLyricsAsync(Fixture("furigana.ass"));
+
+        Assert.NotNull(lyrics);
+        Assert.Equal(["今日は雨", "明た"], AllWords(lyrics));
+
+        var line = lyrics.Pages[0].Lines[0].Syllables;
+        Assert.Equal(["今日", "は", "雨"], line.Select(s => s.Text));
+        Assert.Equal([1.0, 1.4, 1.7], line.Select(s => Math.Round(s.StartSeconds, 6)));
+        Assert.Equal([1.4, 1.7, 2.2], line.Select(s => Math.Round(s.EndSeconds, 6)));
+        Assert.Equal([4.0, 4.6], lyrics.Pages[1].Lines[0].Syllables.Select(s => Math.Round(s.StartSeconds, 6)));
+    }
+
     [Fact]
     public async Task NotAnAssAtAll_GivesNull()
     {
