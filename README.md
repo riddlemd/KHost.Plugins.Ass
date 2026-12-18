@@ -13,7 +13,10 @@ Needs KHost 2.6.0 or later.
 - Claims a plain audio or video song with `.ass` (else `.ssa`) of the same name beside it.
 - Leaves MP3+G pairs, `.cdg`, `.zip` and other plugins' containers alone.
 - Follows the file's own timing: a line is up from its Dialogue start to its end, and syllables light by `\k`.
-- Puts each line where the file puts it (style alignment and margins, `\an`, `\pos`) in the script's PlayRes space.
+- Puts each line where the file puts it (style alignment and margins, `\an`, `\a`, `\pos`) in the script's PlayRes
+  space: its box spans the room between the margins (for `\pos`, from the anchor to the frame's edge, keeping the
+  anchor at the aligned edge or centre), and its left, centre or right alignment tells the screen where in the box
+  to set the words (start, centre or end, mirrored for a right-to-left song). Nothing guesses how wide the words draw.
 - Shows a count-in bar before a line that follows eight seconds or more of silence.
 
 ## Install
@@ -54,7 +57,8 @@ Files are read as UTF-8 (with or without a BOM) or UTF-16 with a BOM, else as La
   that template's own convention, not Aegisub's, and are shown as written.
 - Exact duplicates of a line (same time, text, place and singer), such as layered shadow copies.
 
-Lines at the same time without a `\pos` are stacked so they do not overlap, as libass does it.
+Lines at the same time without a `\pos` are stacked so they do not overlap, as libass does it; two on one row are
+stacked whichever side each is aligned to, since only the screen knows how wide the words draw.
 
 ## Build from source
 

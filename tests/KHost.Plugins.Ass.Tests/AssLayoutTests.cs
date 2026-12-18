@@ -104,15 +104,32 @@ public sealed class AssLayoutTests
 
     // --- placement ---
 
-    [Fact]
-    public void BottomCentre_SitsAboveTheMargin_CentredOnItsEstimatedWidth()
-    {
-        var box = Box(Lay(D("0:00:01.00", "0:00:05.00", "Hello")));   // 5 characters at 40 * 0.56
+    private static LyricAlignment Alignment(TimedLyrics lyrics, int page = 0, int line = 0) => lyrics.Pages[page].Lines[line].Alignment;
 
-        Assert.Equal(5 * 40 * 0.56, box.Width, 6);
-        Assert.Equal((640 - box.Width) / 2, box.X, 6);
+    // The screen places the words inside the box by the line's alignment, so the box is the room the
+    // file gives the line (between the margins) and no guess at how wide the words will draw.
+    [Fact]
+    public void BottomCentre_SitsAboveTheMargin_SpanningTheMargins_Centred()
+    {
+        var lyrics = Lay(D("0:00:01.00", "0:00:05.00", "Hello"));
+        var box = Box(lyrics);
+
+        Assert.Equal(10, box.X, 6);
+        Assert.Equal(620, box.Width, 6);
         Assert.Equal(360 - 30 - Line, box.Y, 6);
         Assert.Equal(Line, box.Height, 6);
+        Assert.Equal(LyricAlignment.Center, Alignment(lyrics));
+    }
+
+    [Fact]
+    public void ABoxDoesNotDependOnItsWords()
+    {
+        var lyrics = Lay(
+            D("0:00:01.00", "0:00:05.00", "Hi"),
+            D("0:00:06.00", "0:00:09.00", "A much, much longer line of words"));
+
+        Assert.Equal(Box(lyrics, 0).X, Box(lyrics, 1).X, 6);
+        Assert.Equal(Box(lyrics, 0).Width, Box(lyrics, 1).Width, 6);
     }
 
     [Fact]
@@ -134,12 +151,47 @@ public sealed class AssLayoutTests
     [Fact]
     public void LeftAlignment_StartsAtTheLeftMargin_RightEndsAtTheRightMargin()
     {
-        var left = Box(Lay(D("0:00:01.00", "0:00:05.00", "{\\an1}Hello")));
-        var right = Box(Lay(D("0:00:01.00", "0:00:05.00", "{\\an3}Hello")));
+        var left = Lay(D("0:00:01.00", "0:00:05.00", "{\\an1}Hello"));
+        var right = Lay(D("0:00:01.00", "0:00:05.00", "{\\an3}Hello"));
 
-        Assert.Equal(10, left.X, 6);
-        Assert.Equal(630, right.X + right.Width, 6);
+        Assert.Equal(new LyricBox(10, 360 - 30 - Line, 620, Line), Box(left));
+        Assert.Equal(LyricAlignment.Start, Alignment(left));
+        Assert.Equal(new LyricBox(10, 360 - 30 - Line, 620, Line), Box(right));
+        Assert.Equal(LyricAlignment.End, Alignment(right));
     }
+
+    [Theory]
+    [InlineData("{\\an7}", LyricAlignment.Start)]
+    [InlineData("{\\an4}", LyricAlignment.Start)]
+    [InlineData("{\\an8}", LyricAlignment.Center)]
+    [InlineData("{\\an5}", LyricAlignment.Center)]
+    [InlineData("{\\an9}", LyricAlignment.End)]
+    [InlineData("{\\an6}", LyricAlignment.End)]
+    [InlineData("{\\a1}", LyricAlignment.Start)]
+    [InlineData("{\\a7}", LyricAlignment.End)]
+    [InlineData("{\\a10}", LyricAlignment.Center)]
+    [InlineData("", LyricAlignment.Center)]
+    public void EveryAlignmentTag_IsTheLinesAlignment(string tag, LyricAlignment expected)
+        => Assert.Equal(expected, Alignment(Lay(D("0:00:01.00", "0:00:05.00", tag + "Hello"))));
+
+    [Fact]
+    public void TheStylesAlignment_IsTheLinesAlignment()
+    {
+        var lyrics = AssLayout.Lay(AssParser.Parse(Header.Replace("Style: Top,Arial,30,&H00FFFFFF,&H00FF0000,8,20,20,15", "Style: Top,Arial,30,&H00FFFFFF,&H00FF0000,9,20,20,15")
+            + D("0:00:01.00", "0:00:05.00", "Hello", style: "Top")))!;
+
+        Assert.Equal(LyricAlignment.End, Alignment(lyrics));
+        Assert.Equal(new LyricBox(20, 15, 600, 30 / 0.82), Box(lyrics));
+    }
+
+    // Start and End are read in the song's direction: a line the file puts on the left starts at
+    // the right in a right-to-left song, so it is that song's End.
+    [Theory]
+    [InlineData("{\\an1}", LyricAlignment.End)]
+    [InlineData("{\\an2}", LyricAlignment.Center)]
+    [InlineData("{\\an3}", LyricAlignment.Start)]
+    public void ARightToLeftSong_MirrorsTheAlignment(string tag, LyricAlignment expected)
+        => Assert.Equal(expected, Alignment(Lay(D("0:00:01.00", "0:00:05.00", tag + "שלום עולם"))));
 
     [Fact]
     public void MiddleAlignment_IsCentredVertically()
@@ -164,6 +216,32 @@ public sealed class AssLayoutTests
         Assert.Equal(40, topRight.Y, 6);
     }
 
+    // A positioned line's box runs from its anchor as far as the frame lets it, keeping the anchor at
+    // the edge (or the centre) the line is aligned to; the margins play no part, as in libass.
+    [Fact]
+    public void Pos_BoxRunsFromTheAnchorToTheFrame()
+    {
+        var left = Lay(D("0:00:01.00", "0:00:05.00", "{\\an1\\pos(50,200)}Hello"));
+        var centre = Lay(D("0:00:01.00", "0:00:05.00", "{\\an5\\pos(100,100)}Hello"));
+        var right = Lay(D("0:00:01.00", "0:00:05.00", "{\\an9\\pos(600,40)}Hello"));
+
+        Assert.Equal((50.0, 590.0), (Box(left).X, Box(left).Width));
+        Assert.Equal(LyricAlignment.Start, Alignment(left));
+        Assert.Equal((0.0, 200.0), (Box(centre).X, Box(centre).Width));
+        Assert.Equal(LyricAlignment.Center, Alignment(centre));
+        Assert.Equal((0.0, 600.0), (Box(right).X, Box(right).Width));
+        Assert.Equal(LyricAlignment.End, Alignment(right));
+    }
+
+    [Fact]
+    public void Pos_OutsideTheFrame_IsHeldInsideIt()
+    {
+        var box = Box(Lay(D("0:00:01.00", "0:00:05.00", "{\\an3\\pos(-40,200)}Hello")));
+
+        Assert.Equal(0, box.X, 6);
+        Assert.True(box.Width > 0);
+    }
+
     [Fact]
     public void ABreak_StacksLinesDownFromTheTop_AndUpFromTheBottomAnchor()
     {
@@ -178,23 +256,23 @@ public sealed class AssLayoutTests
     }
 
     [Fact]
-    public void EachLineOfABlock_IsCentredOnItsOwnWidth()
+    public void EachLineOfABlock_SharesTheBlocksRoomAndAlignment()
     {
-        var page = Lay(D("0:00:01.00", "0:00:05.00", "Hi\\NA much longer line")).Pages[0];
+        var page = Lay(D("0:00:01.00", "0:00:05.00", "{\\an3}Hi\\NA much longer line")).Pages[0];
 
         var a = page.Lines[0].Position!;
         var b = page.Lines[1].Position!;
-        Assert.True(a.Width < b.Width);
-        Assert.Equal(a.X + a.Width / 2, b.X + b.Width / 2, 6);
+        Assert.Equal((a.X, a.Width), (b.X, b.Width));
+        Assert.All(page.Lines, l => Assert.Equal(LyricAlignment.End, l.Alignment));
     }
 
     [Fact]
-    public void ATextWiderThanTheScreen_GetsABoxNoWiderThanTheSpaceItHas()
+    public void MarginsThatLeaveNoRoom_StillGiveABoxInsideTheFrame()
     {
-        var box = Box(Lay(D("0:00:01.00", "0:00:05.00", new string('W', 200))));
+        var box = Box(Lay("Dialogue: 0,0:00:01.00,0:00:05.00,Default,,400,400,0,,Hello"));
 
-        Assert.Equal(620, box.Width, 6);
-        Assert.Equal(10, box.X, 6);
+        Assert.True(box.Width > 0);
+        Assert.InRange(box.X, 0, 640 - box.Width);
     }
 
     [Fact]
@@ -226,6 +304,18 @@ public sealed class AssLayoutTests
             D("0:00:04.00", "0:00:12.00", "Second", style: "Top"));
 
         Assert.True(Box(lyrics, 1).Y > Box(lyrics, 0).Y + Box(lyrics, 0).Height - 0.01);
+    }
+
+    // How wide the words draw is the screen's to know, so two lines up together on one row are kept
+    // apart whichever side each is aligned to.
+    [Fact]
+    public void TwoLinesUpTogether_OnOppositeSides_AreStillKeptOffEachOther()
+    {
+        var lyrics = Lay(
+            D("0:00:01.00", "0:00:09.00", "{\\an1}Left"),
+            D("0:00:01.00", "0:00:09.00", "{\\an3}Right"));
+
+        Assert.Equal(Box(lyrics, 0).Y - Line, Box(lyrics, 1).Y, 6);
     }
 
     [Fact]
