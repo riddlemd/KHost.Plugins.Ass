@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using KHost.Abstractions.Models;
+using KHost.Common.Lyrics;
 
 namespace KHost.Plugins.Ass;
 
@@ -34,9 +35,6 @@ internal static partial class AssText
 
     [GeneratedRegex(@"^(\d+(?:\.\d+)?)$")]
     private static partial Regex Number();
-
-    [GeneratedRegex(@"(?<=\S)(?=\s)")]
-    private static partial Regex WordBreak();
 
     private sealed class Segment(double start, double duration)
     {
@@ -190,31 +188,35 @@ internal static partial class AssText
             i++;
         }
 
-        var timed = anyKaraoke ? segments : Spread(segments[0].Text.ToString(), eventSeconds);
+        var lines = anyKaraoke ? Lines(segments) : Spread(segments[0].Text.ToString(), eventSeconds);
 
-        return new AssTextResult(Lines(timed), alignment, posX, posY, fontSize, primary, secondary);
+        return new AssTextResult(lines, alignment, posX, posY, fontSize, primary, secondary);
     }
 
-    /// <summary>A line timed only as a whole: its words share the time in proportion to their length.</summary>
-    private static List<Segment> Spread(string text, double seconds)
+    /// <summary>A line timed only as a whole: its words share the time in proportion to their length,
+    /// across every line of the event, as <see cref="LyricSyllables.SpreadByLength"/> shares them.</summary>
+    private static List<IReadOnlyList<AssSyllable>> Spread(string text, double seconds)
     {
-        var pieces = WordBreak().Split(text).Where(p => p.Length > 0).ToList();
-        var weights = pieces.Select(p => (double)Math.Max(1, p.Trim().Length)).ToList();
-        var total = weights.Sum();
+        var lines = text.Split('\n');
+        var letters = lines.Select(Letters).ToArray();
+        var total = (double)letters.Sum();
 
-        var segments = new List<Segment>();
+        var result = new List<IReadOnlyList<AssSyllable>>();
         var at = 0.0;
-        for (var i = 0; i < pieces.Count; i++)
+        for (var i = 0; i < lines.Length; i++)
         {
-            var span = seconds * weights[i] / total;
-            var segment = new Segment(at, span);
-            segment.Text.Append(pieces[i]);
-            segments.Add(segment);
-            at += span;
+            if (letters[i] == 0) continue;
+
+            // Each line gets its letters' share of the event, then spreads it over its own words.
+            var until = at + seconds * letters[i] / total;
+            result.Add([.. LyricSyllables.SpreadByLength(at, until, lines[i]).Select(s => new AssSyllable(s.StartSeconds, s.EndSeconds, s.Text))]);
+            at = until;
         }
 
-        return segments;
+        return result;
     }
+
+    private static int Letters(string line) => line.Count(c => !char.IsWhiteSpace(c));
 
     /// <summary>Splits timed segments into lines at their breaks and tidies each line's spacing.</summary>
     private static List<IReadOnlyList<AssSyllable>> Lines(List<Segment> segments)

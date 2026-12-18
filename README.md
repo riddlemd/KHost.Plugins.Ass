@@ -6,6 +6,8 @@ A lyrics-format plugin for [KHost](https://github.com/riddlemd/KHost). It shows 
 subtitle file that sits beside a song (`song.mp4` + `song.ass`), lit syllable by syllable from the file's karaoke
 timing. It only reads files next to the song; it has no catalog and does no searching.
 
+Needs KHost 2.6.0 or later.
+
 ## What it does
 
 - Claims a plain audio or video song with `.ass` (else `.ssa`) of the same name beside it.

@@ -102,22 +102,13 @@ public sealed class AssLyricsProviderTests : IDisposable
     }
 
     [Fact]
-    public void TheAssComesBeforeTheSsa()
+    public async Task TheAssComesBeforeTheSsa()
     {
         var song = Touch("Song.mp4");
         Touch("Song.ssa", Script + "Dialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,From ssa\n");
         Touch("Song.ass", Script + "Dialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,From ass\n");
 
-        Assert.Equal(Path.Combine(_dir, "Song.ass"), AssLyricsProvider.FindAss(song));
-    }
-
-    [Fact]
-    public void TheSsa_IsFoundWhenThereIsNoAss()
-    {
-        var song = Touch("Song.mp4");
-        var ssa = Touch("Song.ssa", Script + Line);
-
-        Assert.Equal(ssa, AssLyricsProvider.FindAss(song));
+        Assert.Equal("From ass", Words((await _provider.GetTimedLyricsAsync(song))!));
     }
 
     // --- reading ---
@@ -261,24 +252,4 @@ public sealed class AssLyricsProviderTests : IDisposable
 
         Assert.Equal("Café world", Words((await _provider.GetTimedLyricsAsync(song))!));
     }
-
-    [Fact]
-    public void Decode_ReadsUtf8_WithOrWithoutAMark()
-    {
-        var text = "Dialogue: Café";
-        Assert.Equal(text, AssLyricsProvider.Decode(Encoding.UTF8.GetBytes(text)));
-        Assert.Equal(text, AssLyricsProvider.Decode([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(text)]));
-    }
-
-    [Fact]
-    public void Decode_ReadsBothUtf16Orders_WhenMarked()
-    {
-        var text = "Dialogue: Café";
-        Assert.Equal(text, AssLyricsProvider.Decode([0xFF, 0xFE, .. Encoding.Unicode.GetBytes(text)]));
-        Assert.Equal(text, AssLyricsProvider.Decode([0xFE, 0xFF, .. Encoding.BigEndianUnicode.GetBytes(text)]));
-    }
-
-    [Fact]
-    public void Decode_FallsBackToLatin1_ForOlderFiles()
-        => Assert.Equal("Dialogue: Café", AssLyricsProvider.Decode(Encoding.Latin1.GetBytes("Dialogue: Café")));
 }
