@@ -1,6 +1,24 @@
-# KHost.Plugins.Ass
+<div align="center">
 
+![KHost.Plugins.Ass: anime-style karaoke](docs/assets/social-preview.png)
+
+[![KHost 2.6+](https://img.shields.io/badge/KHost-2.6%2B-c8372d)](https://github.com/riddlemd/KHost)
+[![KHost contracts 1.6](https://img.shields.io/badge/KHost-contracts%201.6-2f6f78)](https://github.com/riddlemd/KHost)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
+[![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](https://github.com/riddlemd/KHost)
+[![ASS / SSA](https://img.shields.io/badge/ASS%20%2F%20SSA-%5Ck%20karaoke-7FB069)](https://aegisub.org/docs/latest/ass_tags/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[What it does](#what-it-does) ·
+[Install](#install) ·
+[Supported](#supported) ·
+[Ignored](#ignored) ·
+[Build from source](#build-from-source) ·
+[License](#license)
+
+</div>
+
+---
 
 A lyrics-format plugin for [KHost](https://github.com/riddlemd/KHost). It shows the words from an `.ass` or `.ssa`
 subtitle file that sits beside a song (`song.mp4` + `song.ass`), lit syllable by syllable from the file's karaoke
@@ -72,4 +90,4 @@ The plugin is `src/KHost.Plugins.Ass/bin/Release/net10.0/`: `manifest.json`, `KH
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © 2026 Michael Riddle
